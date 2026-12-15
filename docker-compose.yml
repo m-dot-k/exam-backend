@@ -1,0 +1,25 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: exam
+      POSTGRES_USER: exam
+      POSTGRES_PASSWORD: exam
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+  web:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://exam:exam@db:5432/exam
+    depends_on:
+      - db
+    ports:
+      - "8000:8000"
+    volumes:
+      - media:/app/media
+volumes:
+  pgdata:
+  media:
