@@ -1,9 +1,15 @@
 """Попытка студента и его ответы."""
+import secrets
+
 from django.db import models
 from django.db.models import Q
 
 from apps.catalog.models import Student
 from apps.exams.models import Option, Question, Test
+
+
+def generate_attempt_token():
+    return secrets.token_urlsafe(24)
 
 
 class Attempt(models.Model):
@@ -17,6 +23,8 @@ class Attempt(models.Model):
     test = models.ForeignKey(Test, on_delete=models.CASCADE, related_name="attempts")
     student = models.ForeignKey(Student, on_delete=models.PROTECT, related_name="attempts")
 
+    # Секрет попытки: выдаётся при старте, frontend шлёт его в заголовке X-Attempt-Token.
+    token = models.CharField(max_length=64, unique=True, default=generate_attempt_token)
     ip = models.GenericIPAddressField(null=True, blank=True)
     device_token = models.CharField("метка устройства (cookie)", max_length=64, db_index=True)
 
@@ -26,6 +34,9 @@ class Attempt(models.Model):
 
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.IN_PROGRESS)
     blur_count = models.PositiveSmallIntegerField(default=0)
+    # Одно сворачивание браузер может прислать несколькими событиями — повторы в течение
+    # нескольких секунд не считаем (см. services.BLUR_DEBOUNCE_SECONDS).
+    last_blur_at = models.DateTimeField(null=True, blank=True)
 
     # Набор и порядок генерируются один раз при старте, чтобы не меняться после перезагрузки.
     question_order = models.JSONField(default=list)  # [question_id, ...]

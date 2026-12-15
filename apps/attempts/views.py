@@ -1,36 +1,67 @@
+from django.conf import settings
 from django.shortcuts import get_object_or_404
-from drf_spectacular.utils import OpenApiResponse, extend_schema
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.throttling import BaseThrottle, SimpleRateThrottle
 from rest_framework.views import APIView
 
 from apps.exams.models import Test
 from apps.utils import DetailSerializer, not_implemented
 
+from . import services
 from .models import Answer, Attempt
 from .serializers import (
     AnswerVerdictSerializer,
+    AttemptErrorSerializer,
     AttemptSerializer,
     AttemptStateSerializer,
     BlurResponseSerializer,
     FinishResponseSerializer,
     SaveAnswerSerializer,
     StartRequestSerializer,
+    StartResponseSerializer,
     StudentQuestionSerializer,
     TestInfoSerializer,
 )
 
 STUB = {501: OpenApiResponse(DetailSerializer, description="Ещё не реализовано")}
 GONE = {410: OpenApiResponse(DetailSerializer, description="Тест закрыт")}
+ERR = {
+    401: OpenApiResponse(AttemptErrorSerializer, description="Нет / неверный X-Attempt-Token"),
+    409: OpenApiResponse(AttemptErrorSerializer, description="Тест уже завершён"),
+}
+TOKEN_HEADER = OpenApiParameter("X-Attempt-Token", location=OpenApiParameter.HEADER,
+                                required=True, description="Токен из ответа /start/")
+
+DEVICE_COOKIE = "exam_device"
+DEVICE_COOKIE_MAX_AGE = 60 * 60 * 24 * 365
 
 
 class TestClosed(ValidationError):
     status_code = status.HTTP_410_GONE
     default_detail = "Тест закрыт. Ссылка больше не действует."
+
+
+def client_ip(request) -> str | None:
+    # Учитывает NUM_PROXIES из настроек DRF (X-Forwarded-For за Nginx).
+    return BaseThrottle().get_ident(request) or None
+
+
+class StudentThrottle(SimpleRateThrottle):
+    """Лимит запросов на студента, а не на IP: у мобильного оператора многие студенты
+    сидят за одним IP, и общий лимит на IP заблокировал бы всю группу."""
+
+    scope = "student"
+
+    def get_cache_key(self, request, view):
+        ident = (request.headers.get("X-Attempt-Token")
+                 or request.COOKIES.get(DEVICE_COOKIE)
+                 or self.get_ident(request))
+        return self.cache_format % {"scope": self.scope, "ident": ident}
 
 
 # ============================ Студент ============================
@@ -40,8 +71,7 @@ class StudentAPIView(APIView):
 
     authentication_classes = []
     permission_classes = [AllowAny]
-    throttle_classes = [ScopedRateThrottle]
-    throttle_scope = "student"
+    throttle_classes = [StudentThrottle]
 
     def get_test(self, code: str) -> Test:
         test = (Test.objects.select_related("group__university", "subject")
@@ -51,6 +81,10 @@ class StudentAPIView(APIView):
         if test.status == Test.Status.CLOSED:
             raise TestClosed()
         return test
+
+    def get_attempt(self, code: str) -> Attempt:
+        test = self.get_test(code)
+        return services.get_attempt(test, self.request.headers.get("X-Attempt-Token"))
 
 
 class TestInfoView(StudentAPIView):
@@ -74,55 +108,98 @@ class TestInfoView(StudentAPIView):
 
 
 class StartView(StudentAPIView):
-    @extend_schema(request=StartRequestSerializer,
-                   responses={201: AttemptStateSerializer, **GONE, **STUB}, tags=["student"])
+    @extend_schema(
+        request=StartRequestSerializer,
+        responses={
+            201: StartResponseSerializer,
+            200: OpenApiResponse(StartResponseSerializer,
+                                 description="Продолжение уже начатой попытки с этого телефона"),
+            403: OpenApiResponse(AttemptErrorSerializer, description="device_used | ip_used"),
+            409: OpenApiResponse(AttemptErrorSerializer, description="already_started"),
+            **GONE,
+        },
+        tags=["student"],
+    )
     def post(self, request, code):
-        """Начать тест: создаёт попытку, ставит cookie устройства, запускает серверный таймер."""
-        self.get_test(code)
-        return not_implemented("старт попытки (apps.attempts.services.start_attempt)")
+        """Начать тест: создаёт попытку, ставит cookie устройства, запускает серверный таймер.
+
+        Повторный вызов тем же студентом с того же телефона возвращает его же попытку (200)."""
+        test = self.get_test(code)
+        body = StartRequestSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+
+        device = request.COOKIES.get(DEVICE_COOKIE) or services.new_device_token()
+        attempt, created = services.start_attempt(
+            test, body.validated_data["student_id"], client_ip(request), device
+        )
+        data = {**services.state(attempt), "attempt_token": attempt.token}
+        response = Response(data, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+        response.set_cookie(DEVICE_COOKIE, device, max_age=DEVICE_COOKIE_MAX_AGE,
+                            httponly=True, samesite="Lax", secure=not settings.DEBUG)
+        return response
 
 
 class StateView(StudentAPIView):
-    @extend_schema(responses={200: AttemptStateSerializer, **GONE, **STUB}, tags=["student"])
+    @extend_schema(parameters=[TOKEN_HEADER],
+                   responses={200: AttemptStateSerializer, **ERR, **GONE}, tags=["student"])
     def get(self, request, code):
-        """Состояние попытки (для восстановления после перезагрузки страницы)."""
-        self.get_test(code)
-        return not_implemented("состояние попытки")
+        """Состояние попытки: остаток времени и отвеченные вопросы (для перезагрузки страницы)."""
+        return Response(services.state(self.get_attempt(code)))
 
 
 class QuestionView(StudentAPIView):
-    @extend_schema(responses={200: StudentQuestionSerializer, **GONE, **STUB}, tags=["student"])
+    @extend_schema(parameters=[TOKEN_HEADER],
+                   responses={200: StudentQuestionSerializer, **ERR, **GONE}, tags=["student"])
     def get(self, request, code, position):
         """Вопрос № position (с 1) в порядке этого студента. Без правильных ответов."""
-        self.get_test(code)
-        return not_implemented("выдача вопроса")
+        attempt = self.get_attempt(code)
+        return Response(services.question_payload(attempt, position, request))
 
 
 class AnswerView(StudentAPIView):
-    @extend_schema(request=SaveAnswerSerializer,
-                   responses={204: None, **GONE, **STUB}, tags=["student"])
+    @extend_schema(parameters=[TOKEN_HEADER], request=SaveAnswerSerializer,
+                   responses={200: AttemptStateSerializer, **ERR, **GONE}, tags=["student"])
     def put(self, request, code, position):
-        """Автосохранение ответа на вопрос № position."""
-        self.get_test(code)
-        return not_implemented("сохранение ответа")
+        """Автосохранение ответа на вопрос № position. Пустой ответ снимает отметку «отвечен».
+
+        option_ids — для вопросов с выбором, text — для открытых."""
+        attempt = self.get_attempt(code)
+        body = SaveAnswerSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        services.save_answer(attempt, position, body.validated_data.get("option_ids"),
+                             body.validated_data.get("text"))
+        return Response(services.state(attempt))
 
 
 class BlurView(StudentAPIView):
-    @extend_schema(request=None, responses={200: BlurResponseSerializer, **GONE, **STUB},
-                   tags=["student"])
+    @extend_schema(parameters=[TOKEN_HEADER], request=None,
+                   responses={200: BlurResponseSerializer, **ERR, **GONE}, tags=["student"])
     def post(self, request, code):
-        """Студент свернул страницу. Ответ: warn — показать предупреждение, finished — тест завершён."""
-        self.get_test(code)
-        return not_implemented("учёт сворачиваний")
+        """Студент свернул страницу. warn — показать предупреждение, finished — тест завершён.
+
+        Повторы в течение 3 секунд считаются одним сворачиванием."""
+        attempt = self.get_attempt(code)
+        return Response(services.register_blur(attempt))
 
 
 class FinishView(StudentAPIView):
-    @extend_schema(request=None, responses={200: FinishResponseSerializer, **GONE, **STUB},
-                   tags=["student"])
+    @extend_schema(parameters=[TOKEN_HEADER], request=None,
+                   responses={200: FinishResponseSerializer, **ERR, **GONE}, tags=["student"])
     def post(self, request, code):
-        """Завершить тест: итог «18 из 25, 72 балла» (правильные ответы не показываются)."""
-        self.get_test(code)
-        return not_implemented("завершение попытки")
+        """Завершить тест (кнопка «Завершить тест»)."""
+        attempt = services.finish(self.get_attempt(code))
+        return Response(services.result(attempt))
+
+
+class ResultView(StudentAPIView):
+    @extend_schema(parameters=[TOKEN_HEADER],
+                   responses={200: FinishResponseSerializer, **ERR, **GONE}, tags=["student"])
+    def get(self, request, code):
+        """Итог уже завершённой попытки (после автозавершения по времени или сворачиванию)."""
+        attempt = self.get_attempt(code)
+        if attempt.status == Attempt.Status.IN_PROGRESS:
+            raise services.AttemptError("Тест ещё не завершён.", "attempt_in_progress")
+        return Response(services.result(attempt))
 
 
 # ========================= Преподаватель =========================

@@ -6,7 +6,7 @@ apps/attempts/tests.py::StudentSerializersDoNotLeakAnswers.
 """
 from rest_framework import serializers
 
-from apps.exams.models import Option, Question
+from apps.exams.models import Question
 
 from .models import Answer, Attempt
 
@@ -33,28 +33,42 @@ class StartRequestSerializer(serializers.Serializer):
     student_id = serializers.IntegerField()
 
 
-class StudentOptionSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Option
-        fields = ["id", "letter", "text"]  # без is_correct!
+class StudentOptionSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    letter = serializers.CharField()
+    text = serializers.CharField()
+    # без is_correct!
 
 
-class StudentQuestionSerializer(serializers.ModelSerializer):
-    options = StudentOptionSerializer(many=True)  # во view — в порядке attempt.option_order
+class SavedAnswerSerializer(serializers.Serializer):
+    option_ids = serializers.ListField(child=serializers.IntegerField())
+    text = serializers.CharField(allow_blank=True)
+
+
+class StudentQuestionSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
     position = serializers.IntegerField(help_text="Номер вопроса у студента, с 1")
-
-    class Meta:
-        model = Question
-        fields = ["id", "position", "text", "image", "type", "options"]
+    text = serializers.CharField()
+    image = serializers.URLField(allow_null=True)
+    type = serializers.ChoiceField(choices=Question.Type.choices)
+    options = StudentOptionSerializer(many=True, help_text="Уже в порядке этого студента")
+    answer = SavedAnswerSerializer(help_text="Сохранённый ответ (для восстановления)")
 
 
 class AttemptStateSerializer(serializers.Serializer):
-    status = serializers.CharField()
+    status = serializers.ChoiceField(choices=Attempt.Status.choices)
+    student = serializers.CharField()
     seconds_left = serializers.IntegerField(help_text="Считается на сервере")
     total = serializers.IntegerField()
     answered_positions = serializers.ListField(child=serializers.IntegerField())
     blur_count = serializers.IntegerField()
-    blur_limit = serializers.IntegerField()
+    blur_limit = serializers.IntegerField(help_text="0 — без автозавершения")
+
+
+class StartResponseSerializer(AttemptStateSerializer):
+    attempt_token = serializers.CharField(
+        help_text="Сохранить (localStorage) и слать в заголовке X-Attempt-Token"
+    )
 
 
 class SaveAnswerSerializer(serializers.Serializer):
@@ -68,15 +82,25 @@ class BlurResponseSerializer(serializers.Serializer):
 
 
 class FinishResponseSerializer(serializers.Serializer):
-    correct_count = serializers.IntegerField()
+    status = serializers.ChoiceField(choices=Attempt.Status.choices)
+    answered = serializers.IntegerField()
     total = serializers.IntegerField()
-    score = serializers.DecimalField(max_digits=7, decimal_places=2)
+    graded = serializers.BooleanField(help_text="false — модуль проверки ещё не готов")
+    correct_count = serializers.IntegerField(allow_null=True)
+    score = serializers.DecimalField(max_digits=7, decimal_places=2, allow_null=True)
     preliminary = serializers.BooleanField(help_text="Есть спорные — часть проверит преподаватель")
 
 
+class AttemptErrorSerializer(serializers.Serializer):
+    detail = serializers.CharField()
+    code = serializers.CharField(help_text="already_started | device_used | ip_used | "
+                                           "attempt_finished | no_attempt | bad_answer | ...")
+
+
 STUDENT_SERIALIZERS = [
-    TestInfoSerializer, StudentQuestionSerializer, StudentOptionSerializer,
-    AttemptStateSerializer, BlurResponseSerializer, FinishResponseSerializer,
+    TestInfoSerializer, StudentQuestionSerializer, StudentOptionSerializer, SavedAnswerSerializer,
+    AttemptStateSerializer, StartResponseSerializer, BlurResponseSerializer,
+    FinishResponseSerializer,
 ]
 
 # -------------------------- Преподаватель --------------------------

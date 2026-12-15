@@ -52,11 +52,29 @@ python manage.py test
 | | Эндпоинт |
 |---|---|
 | ✅ | `GET /api/t/{code}/` — вуз, предмет, группа, правила, список ФИО (`taken`) |
-| 🚧 | `POST /start/` · `GET /state/` · `GET /questions/{n}/` · `PUT /answers/{n}/` · `POST /blur/` · `POST /finish/` |
+| ✅ | `POST /start/` · `GET /state/` · `GET /questions/{n}/` · `PUT /answers/{n}/` · `POST /blur/` · `POST /finish/` · `GET /result/` |
+
+Балл пока не считается: в ответе `/finish/` и `/result/` поле `graded: false`,
+`score` и `correct_count` — `null` (появятся с модулем проверки).
+
+### Как страница студента работает с API
+
+1. `GET /api/t/{code}/` → показать список группы (кто `taken`, тот недоступен).
+2. `POST /start/` `{"student_id": 5}` → сохранить `attempt_token` в `localStorage`.
+   Сервер ставит cookie устройства `exam_device` — запросы слать с `credentials: "include"`.
+3. Все дальнейшие запросы — с заголовком `X-Attempt-Token: <token>`.
+4. Таймер на экране — от `seconds_left`. Раз в ~30 с и после перезагрузки сверяться через `GET /state/`.
+5. После каждого выбора/ввода — `PUT /answers/{n}/` (`option_ids` или `text`).
+6. На `visibilitychange` (hidden) → `POST /blur/`. При возврате: `warn` → окно-предупреждение,
+   `finished` → окно «Превышено количество попыток сворачивания».
+7. «Завершить тест» → `POST /finish/`. Если таймер дошёл до нуля — тоже `/finish/`
+   (сервер в любом случае закроет попытку сам через 10 с после дедлайна).
+8. Ошибки приходят как `{"detail": "...", "code": "..."}`; `code`: `already_started`, `device_used`,
+   `ip_used`, `attempt_finished`, `no_attempt`, `bad_answer`. Код 410 — тест закрыт.
 
 ## Что дальше (по порядку)
 
-1. `apps/attempts/services.py` — старт попытки, серверный таймер, защита от повтора (студент / IP / cookie), сворачивания.
+1. ~~Прохождение теста~~ ✅ (`apps/attempts/services.py`)
 2. `apps/grading/services.py` — проверка ответов (план алгоритма в docstring).
 3. `apps/exams/docx_parser.py` — разбор Word + образец файла.
 4. `apps/reports/views.py` — отчёт, Excel, печать.

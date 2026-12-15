@@ -7,6 +7,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
+from apps.attempts import services as attempts_services
 from apps.catalog.models import Group
 from apps.utils import DetailSerializer, not_implemented
 
@@ -121,6 +122,7 @@ class TestViewSet(viewsets.ModelViewSet):
         test = self.get_object()
         if not test.group_id:
             return Response([])
+        attempts_services.expire_overdue(test)
         attempts = {
             a.student_id: a
             for a in test.attempts.filter(is_annulled=False).annotate(answered=Count("answers"))

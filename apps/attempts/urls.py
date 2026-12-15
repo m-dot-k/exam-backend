@@ -11,4 +11,5 @@ urlpatterns = [
     path("<str:code>/answers/<int:position>/", views.AnswerView.as_view(), name="student-answer"),
     path("<str:code>/blur/", views.BlurView.as_view(), name="student-blur"),
     path("<str:code>/finish/", views.FinishView.as_view(), name="student-finish"),
+    path("<str:code>/result/", views.ResultView.as_view(), name="student-result"),
 ]
