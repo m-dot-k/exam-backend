@@ -29,3 +29,17 @@ class TeacherSettingsSerializer(serializers.ModelSerializer):
     class Meta:
         model = TeacherSettings
         exclude = ["id", "teacher"]
+
+    def validate_grade_bounds(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("Ожидается объект с границами оценок.")
+        from .models import default_grade_bounds
+        bounds = default_grade_bounds()
+        if set(value) - set(bounds) or any(type(v) is not int for v in value.values()):
+            raise serializers.ValidationError("Укажите целые проценты для границ оценок.")
+        bounds.update(value)
+        if not 0 < bounds["satisfactory"] < bounds["good"] < bounds["excellent"] <= 100:
+            raise serializers.ValidationError("Границы должны возрастать от 1 до 100.")
+        return bounds
+
+    default_open_threshold = serializers.IntegerField(min_value=1, max_value=100, required=False)

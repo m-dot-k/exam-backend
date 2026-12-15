@@ -85,7 +85,7 @@ class FinishResponseSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=Attempt.Status.choices)
     answered = serializers.IntegerField()
     total = serializers.IntegerField()
-    graded = serializers.BooleanField(help_text="false — модуль проверки ещё не готов")
+    graded = serializers.BooleanField(help_text="Проверка выполнена")
     correct_count = serializers.IntegerField(allow_null=True)
     score = serializers.DecimalField(max_digits=7, decimal_places=2, allow_null=True)
     preliminary = serializers.BooleanField(help_text="Есть спорные — часть проверит преподаватель")

@@ -22,6 +22,11 @@ class OptionSerializer(serializers.ModelSerializer):
 
 
 class OpenKeySerializer(serializers.ModelSerializer):
+    threshold = serializers.IntegerField(min_value=1, max_value=100, required=False, allow_null=True)
+    accepted = serializers.ListField(child=serializers.CharField(), required=False)
+    keyword_groups = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField(), allow_empty=False), required=False)
+
     class Meta:
         model = OpenKey
         fields = ["reference", "accepted", "keyword_groups", "threshold"]
@@ -114,6 +119,7 @@ class TicketSerializer(serializers.ModelSerializer):
 # --- Запросы / ответы действий ---
 
 class DocxUploadSerializer(serializers.Serializer):
+    replace = serializers.BooleanField(default=False)
     file = serializers.FileField()
 
 

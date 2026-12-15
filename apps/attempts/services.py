@@ -273,18 +273,24 @@ def finish(attempt: Attempt) -> Attempt:
     return finalize_attempt(attempt, Attempt.Status.FINISHED)
 
 
+@transaction.atomic
 def finalize_attempt(attempt: Attempt, status: str) -> Attempt:
     """Завершить попытку с текущими ответами."""
+    from apps.grading.services import grade_attempt
+
+    attempt.refresh_from_db(from_queryset=Attempt.objects.select_for_update())
+    if attempt.status != Attempt.Status.IN_PROGRESS:
+        return attempt
     attempt.status = status
     attempt.finished_at = timezone.now()
-    # TODO (этап «Проверка ответов»): apps.grading.services.grade_attempt(attempt)
+    grade_attempt(attempt)
     attempt.save(update_fields=["status", "finished_at"])
     return attempt
 
 
 def result(attempt: Attempt) -> dict:
     """Итог для студента. Правильные ответы не показываются (§4.5)."""
-    graded = False  # станет True, когда будет готов модуль проверки
+    graded = attempt.status != Attempt.Status.IN_PROGRESS
     return {
         "status": attempt.status,
         "answered": attempt.answers.count(),

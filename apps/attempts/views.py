@@ -10,7 +10,7 @@ from rest_framework.throttling import BaseThrottle, SimpleRateThrottle
 from rest_framework.views import APIView
 
 from apps.exams.models import Test
-from apps.utils import DetailSerializer, not_implemented
+from apps.utils import DetailSerializer
 
 from . import services
 from .models import Answer, Attempt
@@ -28,7 +28,6 @@ from .serializers import (
     TestInfoSerializer,
 )
 
-STUB = {501: OpenApiResponse(DetailSerializer, description="Ещё не реализовано")}
 GONE = {410: OpenApiResponse(DetailSerializer, description="Тест закрыт")}
 ERR = {
     401: OpenApiResponse(AttemptErrorSerializer, description="Нет / неверный X-Attempt-Token"),
@@ -236,8 +235,18 @@ class AnswerViewSet(mixins.UpdateModelMixin, viewsets.GenericViewSet):
             return Answer.objects.none()
         return Answer.objects.filter(attempt__test__teacher=self.request.user)
 
-    @extend_schema(responses={200: AnswerVerdictSerializer, **STUB})
+    @extend_schema(responses={200: AnswerVerdictSerializer})
     def partial_update(self, request, *args, **kwargs):
-        """Ручная оценка открытого ответа «верно / неверно» → пересчёт балла попытки."""
-        get_object_or_404(self.get_queryset(), pk=kwargs["pk"])
-        return not_implemented("ручная оценка + пересчёт (apps.grading)")
+        from django.db import transaction
+        from apps.grading.services import grade_attempt
+
+        answer = get_object_or_404(self.get_queryset(), pk=kwargs["pk"], question__type="open")
+        with transaction.atomic():
+            attempt = get_object_or_404(Attempt.objects.select_for_update(),
+                                        pk=answer.attempt_id, is_annulled=False,
+                                        finished_at__isnull=False)
+            body = self.get_serializer(answer, data=request.data)
+            body.is_valid(raise_exception=True)
+            body.save(manually_set=True)
+            grade_attempt(attempt)
+        return Response(body.data)

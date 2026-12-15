@@ -16,3 +16,6 @@ rapidfuzz>=3.9
 openpyxl>=3.1
 qrcode[pil]>=7.4
 docxtpl>=0.18
+
+reportlab>=4
+font-roboto==0.0.1

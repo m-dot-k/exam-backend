@@ -30,7 +30,7 @@ python manage.py test
 
 ## Статус эндпоинтов
 
-✅ работает · 🚧 заглушка (501, схема уже в Swagger)
+Маршруты описаны в Swagger.
 
 **Преподаватель** (заголовок `Authorization: Bearer <access>`)
 
@@ -43,9 +43,9 @@ python manage.py test
 | ✅ | CRUD `/api/tests/{id}/questions/` (с вариантами и ключом) |
 | ✅ | `POST /api/tests/{id}/launch/` → ссылка + QR · `GET /link/` · `POST /close/` · `POST /copy/` · `GET /monitor/` |
 | ✅ | `GET /api/attempts/?test=` · `POST /api/attempts/{id}/allow-retake/` |
-| 🚧 | `GET /api/tests/sample-docx/` · `POST /api/tests/{id}/upload-docx/` |
-| 🚧 | `PATCH /api/answers/{id}/` — ручная оценка |
-| 🚧 | `/api/reports/tests/{id}/`, `/xlsx/`, `/tickets/?fmt=docx\|pdf`, `/api/reports/results/` |
+| ✅ | `GET /api/tests/sample-docx/` · `POST /api/tests/{id}/upload-docx/` |
+| ✅ | `PATCH /api/answers/{id}/` — ручная оценка |
+| ✅ | `/api/reports/tests/{id}/`, `/xlsx/`, `/tickets/?fmt=docx\|pdf`, `/api/reports/results/` |
 
 **Студент** (без авторизации, по коду ссылки; закрытый тест → 410)
 
@@ -54,8 +54,8 @@ python manage.py test
 | ✅ | `GET /api/t/{code}/` — вуз, предмет, группа, правила, список ФИО (`taken`) |
 | ✅ | `POST /start/` · `GET /state/` · `GET /questions/{n}/` · `PUT /answers/{n}/` · `POST /blur/` · `POST /finish/` · `GET /result/` |
 
-Балл пока не считается: в ответе `/finish/` и `/result/` поле `graded: false`,
-`score` и `correct_count` — `null` (появятся с модулем проверки).
+После завершения попытки сервер возвращает graded=true, correct_count и score.
+Если preliminary=true, часть ответов ещё проверит преподаватель.
 
 ### Как страница студента работает с API
 
@@ -72,12 +72,22 @@ python manage.py test
 8. Ошибки приходят как `{"detail": "...", "code": "..."}`; `code`: `already_started`, `device_used`,
    `ip_used`, `attempt_finished`, `no_attempt`, `bad_answer`. Код 410 — тест закрыт.
 
-## Что дальше (по порядку)
+## Импорт, проверка и отчёты
 
-1. ~~Прохождение теста~~ ✅ (`apps/attempts/services.py`)
-2. `apps/grading/services.py` — проверка ответов (план алгоритма в docstring).
-3. `apps/exams/docx_parser.py` — разбор Word + образец файла.
-4. `apps/reports/views.py` — отчёт, Excel, печать.
+- Скачайте образец через GET /api/tests/sample-docx/. Для импорта в черновик отправьте
+  multipart-поле file. Замена существующего банка требует replace=true.
+  При непустом errors изменения не записываются. Одна картинка на вопрос.
+- Для нескольких вариантов нужен точный набор. Пропуски и спорные ответы дают 0.
+  Веса берутся из вопроса или настроек теста, затем сумма масштабируется до max_score.
+  Порог открытого ответа берётся из ключа, настроек преподавателя или равен 70%.
+- После закрытия отчёт и Excel поддерживают ?sort=score|name|time. В rows[].answers
+  находятся ответы для проверки. PATCH /api/answers/{answer_id}/ с JSON
+  {"verdict":"correct"} или {"verdict":"wrong"} пересчитывает балл.
+- Средний балл учитывает явившихся, passed — получивших удовлетворительно и выше.
+  Границы по умолчанию 61/74/87%. Архив принимает ID вуза, группы, предмета,
+  academic_year группы и semester (1 — сентябрь–январь, 2 — февраль–август).
+- Печать использует поля вуза, логотип и настройки TicketTemplate.
+  PDF создаёт ReportLab с Roboto. Длинные билеты могут занять дополнительные страницы.
 
 ## Важные правила
 

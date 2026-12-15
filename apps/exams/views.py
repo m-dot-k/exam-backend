@@ -1,6 +1,6 @@
 from django.db.models import Count
 from django.shortcuts import get_object_or_404
-from drf_spectacular.utils import OpenApiResponse, extend_schema
+from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -9,7 +9,6 @@ from rest_framework.response import Response
 
 from apps.attempts import services as attempts_services
 from apps.catalog.models import Group
-from apps.utils import DetailSerializer, not_implemented
 
 from . import services
 from .models import Question, Test, TicketTemplate
@@ -24,7 +23,6 @@ from .serializers import (
     TicketTemplateSerializer,
 )
 
-STUB = {501: OpenApiResponse(DetailSerializer, description="Ещё не реализовано")}
 
 
 class TicketTemplateViewSet(viewsets.ModelViewSet):
@@ -61,18 +59,24 @@ class TestViewSet(viewsets.ModelViewSet):
     # --- Билеты из Word ---
 
     @extend_schema(responses={(200, "application/vnd.openxmlformats-officedocument."
-                                     "wordprocessingml.document"): bytes, **STUB})
+                                     "wordprocessingml.document"): bytes})
     @action(detail=False, methods=["get"], url_path="sample-docx")
     def sample_docx(self, request):
         """Скачать образец Word-файла с билетами."""
-        return not_implemented("образец .docx (этап 2)")
+        from django.http import HttpResponse
+        from .imports import sample
+        return HttpResponse(sample(), content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            headers={"Content-Disposition": 'attachment; filename="sample.docx"'})
 
-    @extend_schema(request=DocxUploadSerializer, responses={200: ParseReportSerializer, **STUB})
+    @extend_schema(request=DocxUploadSerializer, responses={200: ParseReportSerializer})
     @action(detail=True, methods=["post"], url_path="upload-docx", parser_classes=[MultiPartParser])
     def upload_docx(self, request, pk=None):
         """Загрузить билеты (.docx): разбор → вопросы теста + отчёт об ошибках."""
-        self.get_object()
-        return not_implemented("разбор Word (этап 2)")
+        from .imports import import_questions
+        test = self.get_object()
+        body = DocxUploadSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        return Response(import_questions(test, **body.validated_data))
 
     # --- Жизненный цикл ---
 
