@@ -5,17 +5,23 @@ services:
       POSTGRES_DB: exam
       POSTGRES_USER: exam
       POSTGRES_PASSWORD: exam
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
   web:
     build: .
     env_file: .env
     environment:
       DATABASE_URL: postgres://exam:exam@db:5432/exam
     depends_on:
-      - db
+      db:
+        condition: service_healthy
     ports:
       - "8000:8000"
     volumes:

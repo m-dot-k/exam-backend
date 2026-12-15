@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from django.core.cache import cache
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
@@ -78,6 +78,18 @@ class AttemptFlowTests(APITestCase):
         self.client.cookies.clear()
 
     # --- старт и защита от повтора
+    @override_settings(CORS_ALLOWED_ORIGINS=["http://localhost:5173"])
+    def test_frontend_can_save_with_attempt_token(self):
+        response = self.client.options(
+            f"{self.base}/answers/1/",
+            HTTP_ORIGIN="http://localhost:5173",
+            HTTP_ACCESS_CONTROL_REQUEST_METHOD="PUT",
+            HTTP_ACCESS_CONTROL_REQUEST_HEADERS="content-type,x-attempt-token",
+        )
+        self.assertEqual(response["Access-Control-Allow-Origin"], "http://localhost:5173")
+        self.assertIn("x-attempt-token", response["Access-Control-Allow-Headers"].lower())
+        self.assertEqual(response["Access-Control-Allow-Credentials"], "true")
+
     def test_start_creates_attempt_with_server_deadline(self):
         r = self.start(self.s1)
         self.assertEqual(r.status_code, 201, r.content)

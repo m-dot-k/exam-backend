@@ -3,6 +3,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import environ
+from corsheaders.defaults import default_headers
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -77,6 +78,13 @@ WSGI_APPLICATION = "config.wsgi.application"
 # В проде — PostgreSQL (DATABASE_URL=postgres://...). SQLite только для быстрой локальной проверки.
 DATABASES = {"default": env.db("DATABASE_URL", default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}")}
 
+if DATABASES["default"]["ENGINE"] == "django.db.backends.sqlite3":
+    # Резервируем запись в начале atomic(), до чтения. Иначе два одновременных
+    # старта пытаются повысить блокировку с чтения до записи и получают SQLITE_BUSY.
+    DATABASES["default"].setdefault("OPTIONS", {}).update(
+        transaction_mode="IMMEDIATE", timeout=20,
+    )
+
 AUTH_USER_MODEL = "accounts.Teacher"
 
 AUTH_PASSWORD_VALIDATORS = [
@@ -132,6 +140,7 @@ SPECTACULAR_SETTINGS = {
 
 CORS_ALLOWED_ORIGINS = env("CORS_ALLOWED_ORIGINS")
 CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_HEADERS = (*default_headers, "x-attempt-token")
 
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
