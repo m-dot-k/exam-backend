@@ -164,13 +164,24 @@ class QuestionViewSet(viewsets.ModelViewSet):
         if test.status != Test.Status.DRAFT:
             raise ValidationError("Вопросы можно менять только у черновика.")
 
+    def _ensure_free_number(self, test, serializer):
+        """Номер вопроса в тесте уникален: без проверки повтор даёт ошибку 500 из базы."""
+        number = serializer.validated_data.get("number")
+        taken = Question.objects.filter(test=test, number=number)
+        if serializer.instance:
+            taken = taken.exclude(pk=serializer.instance.pk)
+        if number is not None and taken.exists():
+            raise ValidationError({"number": f"Вопрос с номером {number} уже есть."})
+
     def perform_create(self, serializer):
         test = self.get_test()
         self._ensure_draft(test)
+        self._ensure_free_number(test, serializer)
         serializer.save(test=test)
 
     def perform_update(self, serializer):
         self._ensure_draft(serializer.instance.test)
+        self._ensure_free_number(serializer.instance.test, serializer)
         serializer.save()
 
     def perform_destroy(self, instance):

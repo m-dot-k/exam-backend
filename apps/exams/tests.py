@@ -113,6 +113,10 @@ class ManualQuestionTests(APITestCase):
         self.assertEqual(created.status_code, 201, created.content)
         item = f"{url}{created.json()['id']}/"
 
+        duplicate = self.client.post(url, body, format="json")
+        self.assertEqual(duplicate.status_code, 400, duplicate.content)
+        self.assertIn("number", duplicate.json())
+
         png = BytesIO()
         Image.new("RGB", (4, 4)).save(png, "PNG")
         upload = SimpleUploadedFile("q.png", png.getvalue(), content_type="image/png")

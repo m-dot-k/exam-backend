@@ -120,7 +120,7 @@ export function StepUpload({ test, next, back, reloadTest }: StepProps) {
                 {q.image && <Badge>картинка</Badge>}
                 <Badge tone={q.type === 'open' ? 'violet' : 'blue'}>{questionTypes[q.type]}</Badge>
                 <span className="flex shrink-0 gap-1">
-                  <Button size="sm" variant="ghost" onClick={() => setEditing(q)}>
+                  <Button size="sm" variant="ghost" disabled={questions.loading} onClick={() => setEditing(q)}>
                     Изменить
                   </Button>
                   <Button size="sm" variant="ghost" className="text-red-600" busy={remove.busy} onClick={() => void removeQuestion(q)}>
@@ -134,7 +134,7 @@ export function StepUpload({ test, next, back, reloadTest }: StepProps) {
           <p className="text-sm text-slate-500">Вопросов пока нет.</p>
         )}
         <ErrorBox error={remove.error} />
-        <Button variant="secondary" className="mt-3" onClick={() => setEditing('new')}>
+        <Button variant="secondary" className="mt-3" busy={questions.loading} onClick={() => setEditing('new')}>
           + Добавить вопрос вручную
         </Button>
         {editing && (
