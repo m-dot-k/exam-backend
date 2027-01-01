@@ -6,7 +6,7 @@
  * Части экрана — в pages/student/, запросы — в api/student.ts.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useParams } from 'react-router'
+import { useNavigate, useParams } from 'react-router'
 import {
   attemptToken,
   studentApi,
@@ -17,6 +17,9 @@ import {
   type StartResponse,
   type TestInfo,
 } from '../api/student'
+import { activeAttempt } from '../app/activeAttempt'
+import { useBackButton } from '../app/back'
+import { isApp } from '../app/config'
 import { CenterLoading, MessageScreen } from './student/common'
 import { EntryScreen } from './student/EntryScreen'
 import { ResultScreen } from './student/ResultScreen'
@@ -82,6 +85,18 @@ export function StudentPage() {
     document.title = info?.subject ? `${info.subject} — экзамен` : 'Экзамен'
   }, [info])
 
+  // незавершённый тест приложение откроет само после перезапуска
+  useEffect(() => {
+    if (phase.kind === 'test') activeAttempt.set(code)
+    else if (['entry', 'result', 'closed', 'not_found'].includes(phase.kind) && activeAttempt.get() === code)
+      activeAttempt.clear()
+  }, [phase.kind, code])
+
+  const navigate = useNavigate()
+  const leave = () => navigate('/student')
+  // во время теста кнопку «Назад» обрабатывает TestScreen
+  useBackButton(leave, phase.kind !== 'test')
+
   function onStarted(start: StartResponse) {
     attemptToken.set(code, start.attempt_token)
     setStudent(start.student)
@@ -89,12 +104,27 @@ export function StudentPage() {
     else void resume()
   }
 
+  const screen = renderPhase()
+  if (!isApp || phase.kind === 'test') return screen
+  return (
+    <>
+      <div className="mx-auto max-w-xl px-4 pt-2">
+        <button type="button" onClick={leave} className="text-sm text-indigo-600">
+          ← Другой тест
+        </button>
+      </div>
+      {screen}
+    </>
+  )
+
+  function renderPhase() {
   switch (phase.kind) {
     case 'loading':
       return <CenterLoading text={phase.text} />
     case 'entry':
       return info ? (
         <EntryScreen
+          code={code}
           api={api}
           info={info}
           initialError={phase.error}
@@ -133,5 +163,6 @@ export function StudentPage() {
       )
     case 'error':
       return <MessageScreen title="Ошибка" tone="red" text={phase.text} action={{ label: 'Повторить', onClick: phase.retry }} />
+  }
   }
 }

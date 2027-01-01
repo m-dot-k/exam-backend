@@ -2,11 +2,13 @@
  * Клиент страницы студента /t/:code (apps/attempts/views.py, секция «Студент»).
  *
  * Отдельно от client.ts: здесь нет JWT. Попытка определяется заголовком X-Attempt-Token
- * (токен из ответа /start/, хранится в localStorage), устройство — cookie exam_device,
- * поэтому все запросы идут с credentials: 'include'.
+ * (токен из ответа /start/). Устройство: на сайте — cookie exam_device, в приложении —
+ * заголовок X-Device-Id (без cookie).
  */
 
-const API_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
+import { API_URL, REQUEST_TIMEOUT_MS, isApp } from '../app/config'
+import { deviceId } from '../app/device'
+import { vault } from '../app/vault'
 
 // ---------------------------------------------------------------- типы (attempts/serializers.py)
 
@@ -159,27 +161,9 @@ function parseError(status: number, data: unknown): StudentApiError {
 const tokenKey = (code: string) => `exam.student.${code}.token`
 
 export const attemptToken = {
-  get(code: string) {
-    try {
-      return localStorage.getItem(tokenKey(code))
-    } catch {
-      return null
-    }
-  },
-  set(code: string, token: string) {
-    try {
-      localStorage.setItem(tokenKey(code), token)
-    } catch {
-      /* приватный режим Safari — токен проживёт до перезагрузки */
-    }
-  },
-  clear(code: string) {
-    try {
-      localStorage.removeItem(tokenKey(code))
-    } catch {
-      /* */
-    }
-  },
+  get: (code: string) => vault.get(tokenKey(code)),
+  set: (code: string, token: string) => vault.set(tokenKey(code), token),
+  clear: (code: string) => vault.remove(tokenKey(code)),
 }
 
 // ---------------------------------------------------------------- запросы
@@ -201,13 +185,17 @@ async function call<T>(code: string, path: string, options: CallOptions = {}): P
     if (token) headers['X-Attempt-Token'] = token
   }
 
+  // приложение не использует cookie: устройство определяется заголовком
+  if (isApp) headers['X-Device-Id'] = deviceId()
+
   let res: Response
   try {
     res = await fetch(`${API_URL}/api/t/${encodeURIComponent(code)}/${path}`, {
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
-      credentials: 'include',
+      credentials: isApp ? 'omit' : 'include',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       cache: 'no-store',
       keepalive,
     })

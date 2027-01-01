@@ -1,4 +1,5 @@
-import { useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
+import { useBackButton } from '../app/back'
 import type { Tone } from '../lib/labels'
 
 export function cx(...classes: (string | false | null | undefined)[]) {
@@ -233,6 +234,8 @@ export function Modal({
   footer?: ReactNode
   wide?: boolean
 }) {
+  useBackButton(onClose, open)
+
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -272,9 +275,26 @@ export function Modal({
 // --- Таблица ---
 
 export function Table({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLTableElement>(null)
+
+  // Подписи для карточек на телефоне (index.css): у каждой ячейки — заголовок её столбца
+  useLayoutEffect(() => {
+    const table = ref.current
+    if (!table) return
+    const heads = Array.from(table.querySelectorAll('thead th'), (th) => th.textContent ?? '')
+    for (const row of table.querySelectorAll('tbody tr')) {
+      Array.from(row.children).forEach((cell, i) => {
+        const single = (cell as HTMLTableCellElement).colSpan > 1
+        if (!single && heads[i]) cell.setAttribute('data-label', heads[i])
+      })
+    }
+  })
+
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-left text-sm">{children}</table>
+      <table ref={ref} className="cards w-full text-left text-sm">
+        {children}
+      </table>
     </div>
   )
 }

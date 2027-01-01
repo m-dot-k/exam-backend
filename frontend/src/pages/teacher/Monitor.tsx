@@ -1,5 +1,4 @@
 import { Link, Navigate, useNavigate, useParams } from 'react-router'
-import { errorMessage } from '../../api/client'
 import { attemptsApi, testsApi } from '../../api/endpoints'
 import type { MonitorRow, MonitorStatus, Test } from '../../api/types'
 import { Badge, Button, Card, Empty, ErrorBox, Loading, PageHeader, Table, Td, Th } from '../../components/ui'
@@ -29,6 +28,7 @@ function MonitorView({ test, onTestChange }: { test: Test; onTestChange: (t: Tes
   const monitor = useAsync(() => testsApi.monitor(test.id), [test.id])
   const link = useAsync(() => (running ? testsApi.link(test.id) : Promise.resolve(null)), [test.id, running])
   const action = useAction()
+  const retake = useAction()
 
   useInterval(monitor.reload, running ? POLL_MS : null)
 
@@ -45,16 +45,13 @@ function MonitorView({ test, onTestChange }: { test: Test; onTestChange: (t: Tes
       navigate(`/tests/${test.id}/report`)
     })
 
-  const allowRetake = async (row: MonitorRow) => {
-    if (!row.attempt_id) return
-    if (!confirm(`Разрешить пересдачу для «${row.full_name}»? Текущая попытка будет аннулирована.`)) return
-    try {
+  const allowRetake = (row: MonitorRow) =>
+    retake.run(async () => {
+      if (!row.attempt_id) return
+      if (!confirm(`Разрешить пересдачу для «${row.full_name}»? Текущая попытка будет аннулирована.`)) return
       await attemptsApi.allowRetake(row.attempt_id)
       monitor.reload()
-    } catch (e) {
-      action.setError(errorMessage(e))
-    }
-  }
+    })
 
   return (
     <>
@@ -81,7 +78,7 @@ function MonitorView({ test, onTestChange }: { test: Test; onTestChange: (t: Tes
         }
       />
 
-      <ErrorBox error={action.error} className="mb-4" />
+      <ErrorBox error={action.error || retake.error} className="mb-4" />
 
       <div className="grid gap-6 lg:grid-cols-[300px_1fr]">
         <div className="space-y-6">
@@ -151,7 +148,7 @@ function MonitorView({ test, onTestChange }: { test: Test; onTestChange: (t: Tes
                     <Td>{row.ip_conflict && <Badge tone="amber">совпадение IP</Badge>}</Td>
                     <Td className="text-right">
                       {running && row.attempt_id && (
-                        <Button size="sm" variant="ghost" onClick={() => void allowRetake(row)}>
+                        <Button size="sm" variant="ghost" busy={retake.busy} onClick={() => void allowRetake(row)}>
                           Разрешить пересдачу
                         </Button>
                       )}

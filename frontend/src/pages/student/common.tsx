@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from 'react'
 import type { TestInfo } from '../../api/student'
+import { useBackButton } from '../../app/back'
 import { Button, Spinner, cx } from '../../components/ui'
 
 /** Склонение: plural(3, 'минута', 'минуты', 'минут') */
@@ -127,6 +128,8 @@ export function Dialog({
 
 /** Картинка вопроса на весь экран; повторное нажатие — увеличение ×2. */
 export function ImageZoom({ src, onClose }: { src: string | null; onClose: () => void }) {
+  useBackButton(onClose, src !== null)
+
   useEffect(() => {
     if (!src) return
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()

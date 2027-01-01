@@ -138,9 +138,11 @@ SPECTACULAR_SETTINGS = {
     },
 }
 
-CORS_ALLOWED_ORIGINS = env("CORS_ALLOWED_ORIGINS")
+# С этих адресов обращается мобильное приложение (WebView внутри Capacitor).
+APP_ORIGINS = ["http://localhost", "https://localhost", "capacitor://localhost"]
+CORS_ALLOWED_ORIGINS = env("CORS_ALLOWED_ORIGINS") + APP_ORIGINS
 CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOW_HEADERS = (*default_headers, "x-attempt-token")
+CORS_ALLOW_HEADERS = (*default_headers, "x-attempt-token", "x-device-id")
 
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

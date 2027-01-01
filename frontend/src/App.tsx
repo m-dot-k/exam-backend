@@ -1,4 +1,8 @@
 import { BrowserRouter, Outlet, Route, Routes } from 'react-router'
+import { OfflineBanner } from './app/OfflineBanner'
+import { isApp } from './app/config'
+import { SavedFileDialog } from './app/files'
+import { StartScreen, StudentCodeScreen } from './app/screens'
 import { AuthProvider } from './auth/AuthContext'
 import { RequireAuth } from './auth/RequireAuth'
 import { StudentPage } from './pages/StudentPage'
@@ -20,6 +24,12 @@ function TeacherRoot() {
   return (
     <AuthProvider>
       <Outlet />
+      {isApp && (
+        <>
+          <OfflineBanner />
+          <SavedFileDialog />
+        </>
+      )}
     </AuthProvider>
   )
 }
@@ -28,7 +38,13 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        {/* Страница студента — пока пустой роут */}
+        {/* Страница студента */}
+        {isApp && (
+          <>
+            <Route path="start" element={<StartScreen />} />
+            <Route path="student" element={<StudentCodeScreen />} />
+          </>
+        )}
         <Route path="/t/:code" element={<StudentPage />} />
 
         <Route element={<TeacherRoot />}>

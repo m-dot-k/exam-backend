@@ -1,24 +1,27 @@
 /** HTTP-клиент кабинета преподавателя: JWT в заголовке, автообновление access-токена. */
 
-const API_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
+import { Capacitor } from '@capacitor/core'
+import { API_URL, REQUEST_TIMEOUT_MS } from '../app/config'
+import { net } from '../app/net'
+import { vault } from '../app/vault'
 
 const ACCESS_KEY = 'exam.teacher.access'
 const REFRESH_KEY = 'exam.teacher.refresh'
 
 export const tokens = {
   get access() {
-    return localStorage.getItem(ACCESS_KEY)
+    return vault.get(ACCESS_KEY)
   },
   get refresh() {
-    return localStorage.getItem(REFRESH_KEY)
+    return vault.get(REFRESH_KEY)
   },
   set(access: string, refresh?: string) {
-    localStorage.setItem(ACCESS_KEY, access)
-    if (refresh) localStorage.setItem(REFRESH_KEY, refresh)
+    vault.set(ACCESS_KEY, access)
+    if (refresh) vault.set(REFRESH_KEY, refresh)
   },
   clear() {
-    localStorage.removeItem(ACCESS_KEY)
-    localStorage.removeItem(REFRESH_KEY)
+    vault.remove(ACCESS_KEY)
+    vault.remove(REFRESH_KEY)
   },
 }
 
@@ -86,23 +89,37 @@ function buildUrl(path: string, query?: Query) {
   return qs ? `${url}?${qs}` : url
 }
 
+const NO_CONNECTION = 'Нет связи с сервером. Проверьте интернет и повторите.'
+
+async function http(url: string, init: RequestInit): Promise<Response> {
+  try {
+    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
+    net.report(false)
+    return res
+  } catch {
+    net.report(true)
+    throw new ApiError(0, NO_CONNECTION)
+  }
+}
+
 let refreshing: Promise<boolean> | null = null
 
 function refreshAccess(): Promise<boolean> {
   const refresh = tokens.refresh
   if (!refresh) return Promise.resolve(false)
-  refreshing ??= fetch(buildUrl('/api/auth/refresh/'), {
+  refreshing ??= http(buildUrl('/api/auth/refresh/'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ refresh }),
   })
     .then(async (res) => {
-      if (!res.ok) return false
+      // только отказ по токену означает «войдите заново»; сбой сервера или сети — не повод выходить
+      if (res.status === 401) return false
+      if (!res.ok) throw new ApiError(res.status, null)
       const data = (await res.json()) as { access: string; refresh?: string }
       tokens.set(data.access, data.refresh)
       return true
     })
-    .catch(() => false)
     .finally(() => {
       refreshing = null
     })
@@ -120,7 +137,7 @@ async function send(path: string, options: RequestOptions): Promise<Response> {
     payload = JSON.stringify(body)
   }
   if (auth && tokens.access) headers.Authorization = `Bearer ${tokens.access}`
-  return fetch(buildUrl(path, query), { method, headers, body: payload })
+  return http(buildUrl(path, query), { method, headers, body: payload })
 }
 
 export async function request(path: string, options: RequestOptions = {}): Promise<Response> {
@@ -160,6 +177,11 @@ function fileName(res: Response, fallback: string) {
 /** Скачать файл с авторизацией (xlsx, docx). */
 export async function downloadFile(path: string, query?: Query, fallbackName = 'file') {
   const res = await request(path, { query })
+  if (Capacitor.isNativePlatform()) {
+    // в WebView ссылки на скачивание не работают: сохраняем файл средствами Android
+    const { saveFile } = await import('../app/files')
+    return saveFile(await res.blob(), fileName(res, fallbackName))
+  }
   const url = URL.createObjectURL(await res.blob())
   const link = document.createElement('a')
   link.href = url
@@ -172,6 +194,7 @@ export async function downloadFile(path: string, query?: Query, fallbackName = '
 
 /** Открыть файл (PDF) в новой вкладке. Окно открывается сразу, чтобы его не заблокировал браузер. */
 export async function openFile(path: string, query?: Query) {
+  if (Capacitor.isNativePlatform()) return downloadFile(path, query, 'tickets.pdf')
   const win = window.open('', '_blank')
   try {
     const res = await request(path, { query })

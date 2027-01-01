@@ -1,16 +1,20 @@
 import { useMemo, useState } from 'react'
+import { useBackButton } from '../../app/back'
+import { vault } from '../../app/vault'
 import { studentErrorText, StudentApiError, type PublicStudent, type StartResponse, type StudentApi, type TestInfo } from '../../api/student'
 import { Button, ErrorBox, Input, cx } from '../../components/ui'
 import { Dialog, Panel, Screen, TestHeader, plural } from './common'
 
 /** §4.1: вуз, предмет, группа → выбор себя из списка → правила → «Начать тест». */
 export function EntryScreen({
+  code,
   api,
   info,
   initialError,
   onStarted,
   onClosed,
 }: {
+  code: string
   api: StudentApi
   info: TestInfo
   initialError?: string
@@ -24,6 +28,13 @@ export function EntryScreen({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(initialError ?? null)
 
+  useBackButton(() => setConfirm(false), confirm)
+
+  // Если ответ на «Начать» потерялся в сети, сервер уже считает студента начавшим.
+  // Его же с этого телефона выбрать можно: сервер вернёт ту же попытку.
+  const startedKey = `exam.student.${code}.starting`
+  const blocked = (s: PublicStudent) => s.taken && String(s.id) !== vault.get(startedKey)
+
   const visible = useMemo(() => {
     const f = filter.trim().toLowerCase()
     return f ? students.filter((s) => s.full_name.toLowerCase().includes(f)) : students
@@ -36,11 +47,13 @@ export function EntryScreen({
     setConfirm(false)
     setBusy(true)
     setError(null)
+    vault.set(startedKey, String(chosen.id))
     try {
       onStarted(await api.start(chosen.id))
     } catch (e) {
       if (e instanceof StudentApiError && e.isClosed) return onClosed()
       setError(studentErrorText(e))
+      if (e instanceof StudentApiError && !e.isNetwork) vault.remove(startedKey)
       if (e instanceof StudentApiError && e.code === 'already_started') {
         setStudents((list) => list.map((s) => (s.id === chosen.id ? { ...s, taken: true } : s)))
         setSelected(null)
@@ -96,7 +109,7 @@ export function EntryScreen({
               <li key={s.id}>
                 <button
                   type="button"
-                  disabled={s.taken}
+                  disabled={blocked(s)}
                   aria-pressed={isSel}
                   onClick={() => {
                     setSelected(s.id)
@@ -105,14 +118,14 @@ export function EntryScreen({
                   className={cx(
                     'flex min-h-12 w-full items-center gap-3 px-1 py-2 text-left',
                     isSel ? 'font-semibold text-indigo-700' : 'text-slate-800',
-                    s.taken && 'cursor-not-allowed text-slate-400',
+                    blocked(s) && 'cursor-not-allowed text-slate-400',
                   )}
                 >
                   <span
                     className={cx(
                       'size-5 shrink-0 rounded-full border-2',
                       isSel ? 'border-indigo-600 bg-indigo-600 shadow-[inset_0_0_0_3px_white]' : 'border-slate-300',
-                      s.taken && 'border-slate-200 bg-slate-200',
+                      blocked(s) && 'border-slate-200 bg-slate-200',
                     )}
                   />
                   <span className="flex-1">{s.full_name}</span>

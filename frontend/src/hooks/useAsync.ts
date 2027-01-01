@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type DependencyList } from 'react'
 import { errorMessage } from '../api/client'
+import { net } from '../app/net'
 
 interface AsyncState<T> {
   data: T | undefined
@@ -32,6 +33,10 @@ export function useAsync<T>(load: () => Promise<T>, deps: DependencyList) {
   }, [...deps, tick])
 
   const reload = useCallback(() => setTick((t) => t + 1), [])
+  // кнопка «Повторить» на полосе «Нет связи» перезагружает всё, что не загрузилось
+  const failed = state.error !== null
+  useEffect(() => (failed ? net.onRetry(reload) : undefined), [failed, reload])
+
   const setData = useCallback((data: T) => setState((s) => ({ ...s, data })), [])
 
   return { ...state, reload, setData }
@@ -55,8 +60,11 @@ export function useInterval(callback: () => void, ms: number | null) {
 export function useAction() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const running = useRef(false)
 
   const run = useCallback(async <R,>(action: () => Promise<R>): Promise<R | undefined> => {
+    if (running.current) return undefined // двойное нажатие
+    running.current = true
     setBusy(true)
     setError(null)
     try {
@@ -65,6 +73,7 @@ export function useAction() {
       setError(errorMessage(e))
       return undefined
     } finally {
+      running.current = false
       setBusy(false)
     }
   }, [])

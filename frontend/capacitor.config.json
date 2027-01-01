@@ -1,0 +1,9 @@
+{
+  "appId": "kz.college.exam",
+  "appName": "Экзамен",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  }
+}

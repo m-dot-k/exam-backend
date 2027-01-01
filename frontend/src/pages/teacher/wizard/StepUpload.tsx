@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react'
 import { questionsApi, testsApi } from '../../../api/endpoints'
-import type { ParseReport } from '../../../api/types'
+import type { ParseReport, Question } from '../../../api/types'
 import { Badge, Button, Checkbox, ErrorBox, Loading } from '../../../components/ui'
 import { useAction, useAsync } from '../../../hooks/useAsync'
 import { questionTypes } from '../../../lib/labels'
+import { QuestionEditor } from '../parts/QuestionEditor'
 import { StepFrame, type StepProps } from './shared'
 
 /**
@@ -20,6 +21,9 @@ export function StepUpload({ test, next, back, reloadTest }: StepProps) {
   const sample = useAction()
   const upload = useAction()
   const save = useAction()
+  const remove = useAction()
+  // вопрос в редакторе; 'new' — добавление вручную
+  const [editing, setEditing] = useState<Question | 'new' | null>(null)
 
   const bank = questions.data ?? []
   const hasBank = bank.length > 0
@@ -27,6 +31,7 @@ export function StepUpload({ test, next, back, reloadTest }: StepProps) {
   const submitUpload = () =>
     upload.run(async () => {
       if (!file) return
+      if (hasBank && !confirm(`Заменить вопросы? Все ${bank.length} загруженных вопросов будут удалены.`)) return
       const result = await testsApi.uploadDocx(testId, file, replace)
       setReport(result)
       if (result.errors.length === 0) {
@@ -38,10 +43,22 @@ export function StepUpload({ test, next, back, reloadTest }: StepProps) {
       }
     })
 
+  const refresh = () => {
+    questions.reload()
+    reloadTest()
+  }
+
+  const removeQuestion = (q: Question) =>
+    remove.run(async () => {
+      if (!confirm(`Удалить вопрос ${q.number}?`)) return
+      await questionsApi.remove(testId, q.id)
+      refresh()
+    })
+
   return (
     <StepFrame
       step={6}
-      title="Загрузка .docx"
+      title="Вопросы"
       hint="Билеты, вопросы и раздел «ОТВЕТЫ» — в одном Word-файле, как в образце. Одна картинка на вопрос. Если в файле есть ошибки, ничего не сохраняется."
       error={save.error}
       onBack={back}
@@ -94,7 +111,7 @@ export function StepUpload({ test, next, back, reloadTest }: StepProps) {
         ) : hasBank ? (
           <ul className="max-h-96 divide-y divide-slate-100 overflow-y-auto rounded-lg ring-1 ring-slate-200">
             {bank.map((q) => (
-              <li key={q.id} className="flex gap-3 px-4 py-2 text-sm">
+              <li key={q.id} className="flex flex-wrap items-center gap-3 px-4 py-2 text-sm">
                 <span className="w-16 shrink-0 text-slate-400">
                   {q.ticket_number != null ? `Б${q.ticket_number} · ` : ''}
                   {q.number}.
@@ -102,11 +119,32 @@ export function StepUpload({ test, next, back, reloadTest }: StepProps) {
                 <span className="min-w-0 flex-1 truncate text-slate-800">{q.text}</span>
                 {q.image && <Badge>картинка</Badge>}
                 <Badge tone={q.type === 'open' ? 'violet' : 'blue'}>{questionTypes[q.type]}</Badge>
+                <span className="flex shrink-0 gap-1">
+                  <Button size="sm" variant="ghost" onClick={() => setEditing(q)}>
+                    Изменить
+                  </Button>
+                  <Button size="sm" variant="ghost" className="text-red-600" busy={remove.busy} onClick={() => void removeQuestion(q)}>
+                    Удалить
+                  </Button>
+                </span>
               </li>
             ))}
           </ul>
         ) : (
           <p className="text-sm text-slate-500">Вопросов пока нет.</p>
+        )}
+        <ErrorBox error={remove.error} />
+        <Button variant="secondary" className="mt-3" onClick={() => setEditing('new')}>
+          + Добавить вопрос вручную
+        </Button>
+        {editing && (
+          <QuestionEditor
+            testId={testId}
+            question={editing === 'new' ? null : editing}
+            bank={bank}
+            onClose={() => setEditing(null)}
+            onSaved={refresh}
+          />
         )}
       </div>
     </StepFrame>

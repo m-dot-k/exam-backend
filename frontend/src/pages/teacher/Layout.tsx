@@ -1,4 +1,7 @@
+import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router'
+import { useBackButton } from '../../app/back'
+import { isApp } from '../../app/config'
 import { useAuth } from '../../auth/AuthContext'
 import { cx } from '../../components/ui'
 
@@ -26,6 +29,10 @@ const MENU: MenuItem[] = [
 export function Layout() {
   const { teacher, logout } = useAuth()
   const { pathname } = useLocation()
+  // на телефоне меню свёрнуто в кнопку
+  const [menuOpen, setMenuOpen] = useState(false)
+  useEffect(() => setMenuOpen(false), [pathname])
+  useBackButton(() => setMenuOpen(false), menuOpen)
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -34,7 +41,17 @@ export function Layout() {
           <NavLink to="/" className="text-lg font-semibold text-indigo-700">
             Электронный экзамен
           </NavLink>
-          <nav className="flex flex-wrap gap-1">
+          {isApp && (
+            <button
+              type="button"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((v) => !v)}
+              className="ml-auto rounded-lg px-4 text-sm font-medium text-slate-700 ring-1 ring-slate-300"
+            >
+              {menuOpen ? 'Закрыть' : 'Меню'}
+            </button>
+          )}
+          <nav className={cx(isApp ? 'w-full flex-col' : 'flex-wrap', isApp && !menuOpen ? 'hidden' : 'flex', 'gap-1')}>
             {MENU.map((item) => (
               <NavLink
                 key={item.to}
@@ -42,6 +59,7 @@ export function Layout() {
                 className={({ isActive }) =>
                   cx(
                     'rounded-lg px-3 py-1.5 text-sm font-medium',
+                    isApp && 'py-3 text-base',
                     (item.isActive ? item.isActive(pathname) : isActive)
                       ? 'bg-indigo-50 text-indigo-700'
                       : 'text-slate-600 hover:bg-slate-100',
@@ -52,9 +70,9 @@ export function Layout() {
               </NavLink>
             ))}
           </nav>
-          <div className="ml-auto flex items-center gap-3 text-sm">
+          <div className={cx('ml-auto items-center gap-3 text-sm', isApp && !menuOpen ? 'hidden' : 'flex')}>
             <span className="text-slate-600">{teacher?.full_name || teacher?.username}</span>
-            <button type="button" onClick={logout} className="text-slate-500 hover:text-slate-800">
+            <button type="button" onClick={logout} className="px-2 text-slate-500 hover:text-slate-800">
               Выйти
             </button>
           </div>

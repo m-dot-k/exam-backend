@@ -1,0 +1,81 @@
+# Сборка отладочного APK на серверах GitHub. Запускается при push в ветку android-app
+# и вручную (Actions → «Android APK» → Run workflow; кнопка есть, когда файл попадёт в main).
+# Инструкция — ANDROID.md.
+name: Android APK
+
+on:
+  push:
+    branches: [android-app]
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: "Адрес сервера (пусто — из frontend/.env.app)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: Собрать APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      # Один и тот же отладочный ключ между сборками: новый APK ставится поверх старого
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore
+
+      - run: npm ci
+
+      - name: Интерфейс и Android-проект
+        env:
+          SERVER_URL: ${{ inputs.server_url }}
+        run: |
+          if [ -n "$SERVER_URL" ]; then export VITE_API_URL="$SERVER_URL"; fi
+          npm run android:sync
+
+      - name: APK
+        working-directory: frontend/android
+        run: bash ./gradlew assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exam-debug-apk
+          path: frontend/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  server-tests:
+    name: Тесты сервера
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SECRET_KEY: ci-only-not-a-secret
+      DEBUG: "True"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python manage.py test apps

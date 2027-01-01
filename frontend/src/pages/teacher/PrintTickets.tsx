@@ -18,6 +18,7 @@ export function PrintTickets() {
   const printable = (tests.data ?? []).filter((t) => t.group && t.questions_total > 0)
 
   const print = async (t: Test, fmt: 'docx' | 'pdf') => {
+    if (busy) return // пока готовится один файл, второй не запрашиваем
     setBusy(`${t.id}-${fmt}`)
     setError(null)
     try {

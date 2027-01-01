@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
-import { Navigate, useLocation, useNavigate } from 'react-router'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router'
 import { ApiError, errorMessage } from '../../api/client'
+import { isApp } from '../../app/config'
 import { useAuth } from '../../auth/AuthContext'
 import { Button, ErrorBox, Field, Input, Loading } from '../../components/ui'
 
@@ -67,6 +68,11 @@ export function Login() {
         <Button type="submit" busy={busy} className="w-full">
           Войти
         </Button>
+        {isApp && (
+          <Link to="/start" className="block py-2 text-center text-sm text-indigo-600">
+            ← Назад
+          </Link>
+        )}
       </form>
     </div>
   )

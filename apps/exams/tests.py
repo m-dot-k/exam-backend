@@ -1,3 +1,9 @@
+import tempfile
+from io import BytesIO
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
+from PIL import Image
 from rest_framework.test import APITestCase
 
 from apps.accounts.models import Teacher
@@ -88,3 +94,42 @@ class LifecycleTests(APITestCase):
             "options": [{"letter": "а", "text": "x", "is_correct": False}],
         }, format="json")
         self.assertEqual(r.status_code, 400)
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+class ManualQuestionTests(APITestCase):
+    """Запросы редактора вопросов в приложении."""
+
+    def test_create_edit_image_and_open_question(self):
+        teacher = Teacher.objects.create_user(username="editor", password="x")
+        self.client.force_authenticate(teacher)
+        test = Test.objects.create(teacher=teacher)
+        url = f"/api/tests/{test.pk}/questions/"
+        body = {"ticket": None, "number": 1, "text": "2+2?", "type": "single", "points": None,
+                "options": [{"letter": "а", "text": "4", "is_correct": True},
+                            {"letter": "б", "text": "5", "is_correct": False}],
+                "open_key": None}
+        created = self.client.post(url, body, format="json")
+        self.assertEqual(created.status_code, 201, created.content)
+        item = f"{url}{created.json()['id']}/"
+
+        png = BytesIO()
+        Image.new("RGB", (4, 4)).save(png, "PNG")
+        upload = SimpleUploadedFile("q.png", png.getvalue(), content_type="image/png")
+        r = self.client.patch(item, {"image": upload}, format="multipart")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertIn("/media/questions/", r.json()["image"])
+        # загрузка картинки не должна стирать варианты
+        self.assertEqual(len(r.json()["options"]), 2)
+
+        r = self.client.patch(item, {"image": None}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertIsNone(r.json()["image"])
+
+        body.update(type="open", options=[], open_key={
+            "reference": "", "accepted": ["четыре"], "keyword_groups": [], "threshold": None})
+        r = self.client.patch(item, body, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["options"], [])
+        self.assertEqual(r.json()["open_key"]["accepted"], ["четыре"])
+

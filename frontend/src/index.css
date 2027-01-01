@@ -7,3 +7,54 @@
 html {
   @apply bg-slate-50 text-slate-900 antialiased;
 }
+
+/* ---- Android-приложение (класс ставится в app/init.ts), на сайте не действует ---- */
+
+/* всё удобно нажимать пальцем; 16px в полях — чтобы не было автоувеличения */
+html.app :is(button, select, textarea, input:not([type='checkbox'], [type='radio'])) {
+  min-height: 44px;
+}
+html.app :is(input, select, textarea) {
+  font-size: 16px;
+}
+html.app :is(input[type='checkbox'], input[type='radio']) {
+  width: 22px;
+  height: 22px;
+}
+html.app label:has(> input[type='checkbox']) {
+  min-height: 44px;
+}
+
+/* таблицы на узком экране — карточками: подписи берутся из заголовков (components/ui.tsx) */
+@media (max-width: 700px) {
+  html.app table.cards thead {
+    display: none;
+  }
+  html.app table.cards,
+  html.app table.cards tbody,
+  html.app table.cards tr,
+  html.app table.cards td {
+    display: block;
+    width: 100%;
+  }
+  html.app table.cards tr {
+    margin-bottom: 12px;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 4px 0;
+  }
+  html.app table.cards td {
+    border: 0;
+    padding: 4px 12px;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  html.app table.cards td[data-label]::before {
+    content: attr(data-label) ': ';
+    color: #64748b;
+  }
+  html.app table.cards td:empty {
+    display: none;
+  }
+}

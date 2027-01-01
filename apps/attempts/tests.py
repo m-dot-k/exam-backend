@@ -133,6 +133,23 @@ class AttemptFlowTests(APITestCase):
         self.assertEqual(r.status_code, 403)
         self.assertEqual(r.json()["code"], "ip_used")
 
+    def test_app_device_header_replaces_cookie(self):
+        header = {"HTTP_X_DEVICE_ID": "3f1c2a9e-7b4d-4c1a-9a57-0d2f6b8e1c44"}
+        url = f"{self.base}/start/"
+        first = self.client.post(url, {"student_id": self.s1.pk}, format="json", **header)
+        self.assertEqual(first.status_code, 201)
+        self.new_device()  # cookie приложение не отправляет
+        r = self.client.post(url, {"student_id": self.s2.pk}, format="json", **header)
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()["code"], "device_used")
+
+    def test_app_origin_may_send_device_header(self):
+        r = self.client.options(f"{self.base}/start/", HTTP_ORIGIN="http://localhost",
+                                HTTP_ACCESS_CONTROL_REQUEST_METHOD="POST",
+                                HTTP_ACCESS_CONTROL_REQUEST_HEADERS="x-device-id")
+        self.assertEqual(r["Access-Control-Allow-Origin"], "http://localhost")
+        self.assertIn("x-device-id", r["Access-Control-Allow-Headers"])
+
     def test_unknown_student(self):
         self.assertEqual(self.client.post(f"{self.base}/start/", {"student_id": 999},
                                           format="json").status_code, 400)

@@ -105,6 +105,8 @@ export const questionsApi = {
     form.append('image', image)
     return api<Question>(`/api/tests/${testId}/questions/${id}/`, { method: 'PATCH', body: form })
   },
+  removeImage: (testId: Id, id: Id) =>
+    api<Question>(`/api/tests/${testId}/questions/${id}/`, { method: 'PATCH', body: { image: null } }),
   remove: (testId: Id, id: Id) =>
     api<void>(`/api/tests/${testId}/questions/${id}/`, { method: 'DELETE' }),
 }

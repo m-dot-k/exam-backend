@@ -9,6 +9,8 @@ import {
   type StudentApi,
   type StudentQuestion,
 } from '../../api/student'
+import { useBackButton } from '../../app/back'
+import { onVisibilityChange } from '../../app/lifecycle'
 import { Button, Spinner, Textarea, cx } from '../../components/ui'
 import { Dialog, ImageZoom, formatTimer, plural } from './common'
 
@@ -27,7 +29,7 @@ type BlurOutcome =
   | { kind: 'lost' }
   | { kind: 'error' }
 
-type DialogKind = 'warn5' | 'warn2' | 'blur' | 'finish'
+type DialogKind = 'warn5' | 'warn2' | 'blur' | 'finish' | 'leave'
 
 function hasAnswer(a: AnswerBody | undefined) {
   if (!a) return false
@@ -71,8 +73,15 @@ function localStore(code: string) {
         /* приватный режим */
       }
     },
+    remove: (k: string) => {
+      try {
+        localStorage.removeItem(prefix + k)
+      } catch {
+        /* */
+      }
+    },
     clear: () => {
-      for (const k of ['dirty', 'current', 'warn5', 'warn2']) {
+      for (const k of ['dirty', 'current', 'warn5', 'warn2', 'blur']) {
         try {
           localStorage.removeItem(prefix + k)
         } catch {
@@ -140,6 +149,9 @@ export function TestScreen({
   const lastReasonRef = useRef<FinishReason>('manual')
   const chainsRef = useRef<Record<number, Promise<boolean>>>({})
   const textTimerRef = useRef<number | undefined>(undefined)
+  /** Сообщение о сворачивании, отправленное при уходе из теста */
+  const pendingBlurRef = useRef<Promise<BlurOutcome> | null>(null)
+  const confirmingBlurRef = useRef(false)
   const stripRef = useRef<HTMLDivElement>(null)
 
   const cb = useRef({ onFinished, onClosed, onLost })
@@ -292,8 +304,35 @@ export function TestScreen({
     }
   }
 
+  function sendBlur(keepalive: boolean): Promise<BlurOutcome> {
+    return api.blur(keepalive).then(
+      (b): BlurOutcome => (b.action === 'finished' ? { kind: 'finished' } : { kind: 'warn', count: b.blur_count }),
+      classifyBlurError,
+    )
+  }
+
+  /**
+   * Сворачивание не подтверждено сервером (пропала сеть, приложение выгрузили из памяти).
+   * Сначала проверяем, не засчитано ли оно уже, — чтобы не посчитать дважды.
+   */
+  async function confirmBlur() {
+    const before = store.get('blur')
+    if (before === null || confirmingBlurRef.current || doneRef.current) return
+    confirmingBlurRef.current = true
+    try {
+      const st = await api.state()
+      if (st.status !== 'in_progress') return finishedByServer('blur')
+      onBlurOutcome(st.blur_count > Number(before) ? { kind: 'warn', count: st.blur_count } : await sendBlur(false))
+    } catch (e) {
+      onBlurOutcome(classifyBlurError(e)) // нет связи — останется до следующей попытки
+    } finally {
+      confirmingBlurRef.current = false
+    }
+  }
+
   function onBlurOutcome(r: BlurOutcome) {
-    if (doneRef.current) return
+    if (doneRef.current || r.kind === 'error') return
+    store.remove('blur')
     switch (r.kind) {
       case 'warn':
         setBlurCount(r.count)
@@ -312,22 +351,13 @@ export function TestScreen({
         store.clear()
         cb.current.onLost()
         return
-      case 'error':
-        // пока были в фоне, пропала сеть — сообщаем о сворачивании ещё раз
-        api.blur().then(
-          (b) => onBlurOutcome(b.action === 'finished' ? { kind: 'finished' } : { kind: 'warn', count: b.blur_count }),
-          (e) => {
-            const again = classifyBlurError(e)
-            if (again.kind === 'error') sync()
-            else onBlurOutcome(again)
-          },
-        )
     }
   }
 
   // Эффекты подписываются один раз и зовут свежие версии функций через ref.
-  const actions = useRef({ sync, flushAll, flushKeepalive, finish, active, onBlurOutcome })
-  actions.current = { sync, flushAll, flushKeepalive, finish, active, onBlurOutcome }
+  const current_ = { sync, flushAll, flushKeepalive, finish, active, onBlurOutcome, sendBlur, confirmBlur, blurCount }
+  const actions = useRef(current_)
+  actions.current = current_
 
   // --- вопросы ---
 
@@ -395,11 +425,13 @@ export function TestScreen({
   useEffect(() => {
     const syncId = window.setInterval(() => actions.current.sync(), SYNC_MS)
     const retryId = window.setInterval(() => {
+      if (!pendingBlurRef.current) void actions.current.confirmBlur()
       if (Object.keys(dirtyRef.current).length && navigator.onLine !== false && actions.current.active()) {
         void actions.current.flushAll()
       }
     }, RETRY_MS)
     void actions.current.flushAll() // ответы, оставшиеся с прошлой загрузки страницы
+    void actions.current.confirmBlur() // и сворачивание, о котором сервер ещё не узнал
     return () => {
       window.clearInterval(syncId)
       window.clearInterval(retryId)
@@ -412,30 +444,29 @@ export function TestScreen({
     // Перезагрузка/закрытие вкладки тоже делает страницу hidden. На Android и компьютере перед
     // этим приходит beforeunload — такое сворачиванием не считаем. iOS Safari его не шлёт.
     let unloading = false
-    let pending: Promise<BlurOutcome> | null = null
 
     const onBeforeUnload = () => {
       unloading = true
       actions.current.flushKeepalive()
     }
-    const onVisibility = () => {
+    const unsubscribe = onVisibilityChange((hidden) => {
       const a = actions.current
-      if (document.visibilityState === 'hidden') {
-        if (unloading || !a.active() || pending) return
+      if (hidden) {
+        if (unloading || !a.active() || pendingBlurRef.current) return
         window.clearTimeout(textTimerRef.current)
         a.flushKeepalive() // сначала ответы, потом факт сворачивания
-        pending = api.blur(true).then(
-          (b): BlurOutcome => (b.action === 'finished' ? { kind: 'finished' } : { kind: 'warn', count: b.blur_count }),
-          classifyBlurError,
-        )
+        store.set('blur', String(a.blurCount))
+        pendingBlurRef.current = a.sendBlur(true)
       } else {
         unloading = false
+        const pending = pendingBlurRef.current
         if (!pending) return a.sync()
-        const p = pending
-        pending = null
-        void p.then((r) => actions.current.onBlurOutcome(r))
+        pendingBlurRef.current = null
+        void pending.then((r) =>
+          r.kind === 'error' ? actions.current.confirmBlur() : actions.current.onBlurOutcome(r),
+        )
       }
-    }
+    })
     const onPageShow = (e: PageTransitionEvent) => {
       if (e.persisted) {
         unloading = false
@@ -445,28 +476,35 @@ export function TestScreen({
     const onOnline = () => {
       void actions.current.flushAll()
       actions.current.sync()
+      setQReload((x) => x + 1) // догрузить вопрос, если не открылся
     }
     const onOffline = () => setToast('Нет интернета. Ответы сохранятся, когда связь вернётся.')
 
     window.addEventListener('beforeunload', onBeforeUnload)
-    document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('pageshow', onPageShow)
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload)
-      document.removeEventListener('visibilitychange', onVisibility)
+      unsubscribe()
       window.removeEventListener('pageshow', onPageShow)
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
     }
-  }, [api])
+  }, [api, store])
 
   useEffect(() => {
     if (!toast) return
     const id = window.setTimeout(() => setToast(null), 4000)
     return () => window.clearTimeout(id)
   }, [toast])
+
+  // --- кнопка «Назад» Android: из теста не выходит, а закрывает окно или предупреждает ---
+
+  useBackButton(() => {
+    if (finishing) return
+    setDialog((d) => (d ? null : 'leave'))
+  })
 
   // --- навигация ---
 
@@ -628,6 +666,24 @@ export function TestScreen({
           ? `Нет ответа на ${plural(unanswered.length, 'вопрос', 'вопросы', 'вопросы')} № ${unanswered.join(', ')}.\n`
           : 'Все вопросы отвечены.\n'}
         После завершения изменить ответы будет нельзя.
+      </Dialog>
+
+      <Dialog
+        open={dialog === 'leave'}
+        title="Идёт тест"
+        tone="warn"
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => setDialog(null)}>
+              Остаться
+            </Button>
+            <Button variant="danger" onClick={askFinish}>
+              Завершить тест
+            </Button>
+          </>
+        }
+      >
+        Выйти из теста нельзя: таймер продолжает идти.
       </Dialog>
 
       <Dialog

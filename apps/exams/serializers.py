@@ -36,6 +36,8 @@ class QuestionSerializer(serializers.ModelSerializer):
     options = OptionSerializer(many=True, required=False)
     open_key = OpenKeySerializer(required=False, allow_null=True)
     ticket_number = serializers.IntegerField(source="ticket.number", read_only=True, default=None)
+    # null — убрать картинку
+    image = serializers.ImageField(required=False, allow_null=True)
 
     class Meta:
         model = Question
@@ -68,6 +70,8 @@ class QuestionSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         options = validated_data.pop("options", None)
         open_key = validated_data.pop("open_key", None)
+        if "image" in validated_data and validated_data["image"] is None:
+            validated_data["image"] = ""
         instance = super().update(instance, validated_data)
         self._save_nested(instance, options, open_key)
         return instance

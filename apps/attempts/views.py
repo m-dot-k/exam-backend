@@ -1,3 +1,5 @@
+import re
+
 from django.conf import settings
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
@@ -40,6 +42,19 @@ DEVICE_COOKIE = "exam_device"
 DEVICE_COOKIE_MAX_AGE = 60 * 60 * 24 * 365
 
 
+# Мобильное приложение присылает метку устройства заголовком: cookie оно не отправляет.
+DEVICE_HEADER = "X-Device-Id"
+DEVICE_ID_RE = re.compile(r"[A-Za-z0-9_-]{16,64}")
+
+
+def device_token(request) -> str | None:
+    """Метка устройства: заголовок приложения, иначе cookie сайта."""
+    header = request.headers.get(DEVICE_HEADER, "")
+    if DEVICE_ID_RE.fullmatch(header):
+        return header
+    return request.COOKIES.get(DEVICE_COOKIE)
+
+
 class TestClosed(ValidationError):
     status_code = status.HTTP_410_GONE
     default_detail = "Тест закрыт. Ссылка больше не действует."
@@ -58,7 +73,7 @@ class StudentThrottle(SimpleRateThrottle):
 
     def get_cache_key(self, request, view):
         ident = (request.headers.get("X-Attempt-Token")
-                 or request.COOKIES.get(DEVICE_COOKIE)
+                 or device_token(request)
                  or self.get_ident(request))
         return self.cache_format % {"scope": self.scope, "ident": ident}
 
@@ -127,7 +142,7 @@ class StartView(StudentAPIView):
         body = StartRequestSerializer(data=request.data)
         body.is_valid(raise_exception=True)
 
-        device = request.COOKIES.get(DEVICE_COOKIE) or services.new_device_token()
+        device = device_token(request) or services.new_device_token()
         attempt, created = services.start_attempt(
             test, body.validated_data["student_id"], client_ip(request), device
         )

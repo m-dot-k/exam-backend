@@ -68,10 +68,10 @@ export function Report() {
             <Button variant="secondary" busy={files.busy} onClick={() => void files.run(() => reportsApi.downloadXlsx(id, sort))}>
               Excel (.xlsx)
             </Button>
-            <Button variant="secondary" onClick={() => void files.run(() => reportsApi.downloadTicketsDocx(id))}>
+            <Button variant="secondary" busy={files.busy} onClick={() => void files.run(() => reportsApi.downloadTicketsDocx(id))}>
               Билеты .docx
             </Button>
-            <Button variant="secondary" onClick={() => void files.run(() => reportsApi.openTicketsPdf(id))}>
+            <Button variant="secondary" busy={files.busy} onClick={() => void files.run(() => reportsApi.openTicketsPdf(id))}>
               Билеты .pdf
             </Button>
             <Button onClick={() => setCopying(true)}>Копия теста</Button>
